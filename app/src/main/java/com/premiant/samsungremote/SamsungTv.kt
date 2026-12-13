@@ -39,6 +39,7 @@ class SamsungTv(ctx: Context) {
 
     private var ws: WebSocket? = null
     private var gen = 0
+    @Volatile private var isUp = false
 
     // The TV uses a self-signed certificate, so trust it. Only ever used to talk to the TV's LAN address.
     private val client: OkHttpClient by lazy {
@@ -58,6 +59,7 @@ class SamsungTv(ctx: Context) {
 
     fun connect(ip: String) {
         disconnect()
+        isUp = false
         val g = ++gen
         _state.value = TvState.Connecting
         open(ip.trim(), secure = true, g = g)
@@ -82,10 +84,14 @@ class SamsungTv(ctx: Context) {
                             val t = o.optJSONObject("data")?.optString("token").orEmpty()
                             if (t.isNotEmpty()) prefs.edit().putString("token_$ip", t).apply()
                             prefs.edit().putString("last_ip", ip).apply()
+                            isUp = true
                             _state.value = TvState.Connected(ip)
                         }
-                        "ms.channel.unauthorized" ->
+                        "ms.channel.unauthorized" -> {
+                            // Stale token (e.g. TV was reset): forget it so the next Connect asks the TV again.
+                            prefs.edit().remove("token_$ip").apply()
                             _state.value = TvState.Failed("TV said no. Allow the popup on the TV, then Connect again.")
+                        }
                     }
                 } catch (_: Exception) {
                 }
@@ -93,12 +99,22 @@ class SamsungTv(ctx: Context) {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (g != gen) return
-                if (secure) open(ip, secure = false, g = g)
-                else _state.value = TvState.Failed("Can't reach the TV. Is it on, same Wi-Fi, IP right?")
+                if (isUp) {
+                    // Was connected, then the TV went away (turned off, Wi-Fi dropped).
+                    isUp = false
+                    _state.value = TvState.Failed("Connection lost. Turn the TV on and tap Connect.")
+                } else if (secure) {
+                    open(ip, secure = false, g = g)
+                } else {
+                    _state.value = TvState.Failed("Can't reach the TV. Is it on, same Wi-Fi, IP right?")
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (g == gen) _state.value = TvState.Idle
+                if (g == gen) {
+                    isUp = false
+                    _state.value = TvState.Idle
+                }
             }
         })
     }
