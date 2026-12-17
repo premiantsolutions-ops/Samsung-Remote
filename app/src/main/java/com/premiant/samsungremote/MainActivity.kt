@@ -63,6 +63,17 @@ private val Red = Color(0xFFFF4D5E)
 private val Green = Color(0xFF3DDC97)
 private val Muted = Color(0xFF8A94A8)
 
+private val Letters = mapOf(2 to "ABC", 3 to "DEF", 4 to "GHI", 5 to "JKL", 6 to "MNO", 7 to "PQRS", 8 to "TUV", 9 to "WXYZ")
+
+/** char -> (number key, presses), like an old phone keypad. */
+private val MultiTap: Map<Char, Pair<Int, Int>> = buildMap {
+    val groups = mapOf(2 to "abc", 3 to "def", 4 to "ghi", 5 to "jkl", 6 to "mno", 7 to "pqrs", 8 to "tuv", 9 to "wxyz")
+    for ((k, letters) in groups) {
+        letters.forEachIndexed { i, c -> put(c, k to i + 1) }
+    }
+    put(' ', 0 to 1)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +102,7 @@ fun RemoteApp() {
     var numbers by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     val state by tv.state.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -100,6 +112,25 @@ fun RemoteApp() {
     fun press(k: Key) {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         if (irMode) ir.send(k.ir) else tv.sendKey(k.wifi)
+    }
+
+    // Types text the old-remote way: press a number key repeatedly (2 = A, B, C).
+    fun multiTap(text: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            var prev = -1
+            for (ch in text.lowercase()) {
+                val m = MultiTap[ch] ?: continue
+                if (m.first == prev) delay(1200) // let the TV accept the previous letter first
+                repeat(m.second) {
+                    press(Keys.Digits[m.first])
+                    delay(300)
+                }
+                prev = m.first
+            }
+            busy = false
+        }
     }
 
     Box(
@@ -239,25 +270,25 @@ fun RemoteApp() {
                 Spacer(Modifier.height(20.dp))
             }
 
-            // ---- Keyboard (Wi-Fi only) ----
-            if (!irMode) {
-                PillButton(if (typing) "Hide keyboard" else "Keyboard") { typing = !typing }
-                if (typing) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = typed,
-                            onValueChange = { typed = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Type for the TV") },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Accent,
-                                unfocusedBorderColor = Color(0xFF2B3548),
-                            ),
-                        )
-                        Spacer(Modifier.width(8.dp))
+            // ---- Keyboard ----
+            PillButton(if (typing) "Hide keyboard" else "Keyboard") { typing = !typing }
+            if (typing) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Type for the TV") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Accent,
+                        unfocusedBorderColor = Color(0xFF2B3548),
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!irMode) {
                         PillButton("Send", filled = true) {
                             if (typed.isNotEmpty()) {
                                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -266,11 +297,21 @@ fun RemoteApp() {
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text("First open the search box on the TV (press OK on it), then Send.", color = Muted, fontSize = 12.sp)
+                    PillButton(if (busy) "Typing…" else "Type like remote", filled = irMode) {
+                        if (typed.isNotEmpty()) {
+                            multiTap(typed)
+                            typed = ""
+                        }
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "First open the search box on the TV. Send types instantly (Wi-Fi). Type like remote presses the number keys for you, works in IR too, letters and spaces only.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
             }
+            Spacer(Modifier.height(14.dp))
 
             // ---- Number pad ----
             PillButton(if (numbers) "Hide numbers" else "Numbers") { numbers = !numbers }
@@ -280,13 +321,13 @@ fun RemoteApp() {
                 rows.forEach { r ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         r.forEach { n ->
-                            KeyButton("$n", Modifier.weight(1f).height(52.dp), RoundedCornerShape(16.dp), fontSize = 20) { press(Keys.Digits[n]) }
+                            KeyButton(if (n == 1) "1" else "$n\n${Letters[n]}", Modifier.weight(1f).height(56.dp), RoundedCornerShape(16.dp), fontSize = 16) { press(Keys.Digits[n]) }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
                 Row(Modifier.fillMaxWidth(0.66f), horizontalArrangement = Arrangement.Center) {
-                    KeyButton("0", Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(16.dp), fontSize = 20) { press(Keys.Digits[0]) }
+                    KeyButton("0\nspace", Modifier.fillMaxWidth().height(56.dp), RoundedCornerShape(16.dp), fontSize = 16) { press(Keys.Digits[0]) }
                 }
             }
             Spacer(Modifier.height(28.dp))
