@@ -131,6 +131,19 @@ class SamsungTv(ctx: Context) {
         ws?.send(j.toString())
     }
 
+    /** Types text into whatever text field is focused on the TV (search bar etc). */
+    fun sendText(text: String) {
+        val j = JSONObject().put("method", "ms.remote.control").put(
+            "params",
+            JSONObject()
+                .put("Cmd", Base64.encodeToString(text.toByteArray(), Base64.NO_WRAP))
+                .put("DataOfCmd", "base64")
+                .put("Option", "false")
+                .put("TypeOfRemote", "SendInputString"),
+        )
+        ws?.send(j.toString())
+    }
+
     fun launchApp(appId: String) {
         val j = JSONObject().put("method", "ms.channel.emit").put(
             "params",

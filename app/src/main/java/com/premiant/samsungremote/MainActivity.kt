@@ -89,6 +89,8 @@ fun RemoteApp() {
     var found by remember { mutableStateOf(listOf<String>()) }
     var scanning by remember { mutableStateOf(false) }
     var numbers by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
     val state by tv.state.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -235,6 +237,39 @@ fun RemoteApp() {
                     }
                 }
                 Spacer(Modifier.height(20.dp))
+            }
+
+            // ---- Keyboard (Wi-Fi only) ----
+            if (!irMode) {
+                PillButton(if (typing) "Hide keyboard" else "Keyboard") { typing = !typing }
+                if (typing) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = typed,
+                            onValueChange = { typed = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Type for the TV") },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Accent,
+                                unfocusedBorderColor = Color(0xFF2B3548),
+                            ),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        PillButton("Send", filled = true) {
+                            if (typed.isNotEmpty()) {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                tv.sendText(typed)
+                                typed = ""
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("First open the search box on the TV (press OK on it), then Send.", color = Muted, fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(14.dp))
             }
 
             // ---- Number pad ----
