@@ -182,7 +182,7 @@ fun RemoteApp() {
             // ---- Power / Source / Mute ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 KeyButton("Source", Modifier.size(width = 76.dp, height = 44.dp), RoundedCornerShape(22.dp), fontSize = 13) { press(Keys.Source) }
-                KeyButton("⏻", Modifier.size(64.dp), CircleShape, color = Red, fontSize = 28) { press(Keys.Power) }
+                KeyButton("PWR", Modifier.size(64.dp), CircleShape, color = Red, fontSize = 15) { press(Keys.Power) }
                 KeyButton("Mute", Modifier.size(width = 76.dp, height = 44.dp), RoundedCornerShape(22.dp), fontSize = 13) { press(Keys.Mute) }
             }
             Spacer(Modifier.height(22.dp))
