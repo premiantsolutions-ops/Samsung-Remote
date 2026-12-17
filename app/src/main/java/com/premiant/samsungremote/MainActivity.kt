@@ -70,8 +70,10 @@ private val MultiTap: Map<Char, Pair<Int, Int>> = buildMap {
     val groups = mapOf(2 to "abc", 3 to "def", 4 to "ghi", 5 to "jkl", 6 to "mno", 7 to "pqrs", 8 to "tuv", 9 to "wxyz")
     for ((k, letters) in groups) {
         letters.forEachIndexed { i, c -> put(c, k to i + 1) }
+        put('0' + k, k to letters.length + 1) // digit = one press past the last letter
     }
     put(' ', 0 to 1)
+    put('0', 0 to 2)
 }
 
 class MainActivity : ComponentActivity() {
@@ -121,6 +123,13 @@ fun RemoteApp() {
         scope.launch {
             var prev = -1
             for (ch in text.lowercase()) {
+                if (ch.isDigit() && !irMode && state is TvState.Connected) {
+                    // Wi-Fi: send the digit straight to the TV, no key cycling needed.
+                    tv.sendText(ch.toString())
+                    delay(250)
+                    prev = -1
+                    continue
+                }
                 val m = MultiTap[ch] ?: continue
                 if (m.first == prev) delay(1200) // let the TV accept the previous letter first
                 repeat(m.second) {
@@ -306,7 +315,7 @@ fun RemoteApp() {
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "First open the search box on the TV. Send types instantly (Wi-Fi). Type like remote presses the number keys for you, works in IR too, letters and spaces only.",
+                    "First open the search box on the TV. Send types instantly (Wi-Fi). Type like remote presses the number keys for you, works in IR too. Letters, numbers and spaces.",
                     color = Muted,
                     fontSize = 12.sp,
                 )
