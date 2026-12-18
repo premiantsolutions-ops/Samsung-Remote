@@ -92,6 +92,10 @@ fun RemoteApp() {
     var scanning by remember { mutableStateOf(false) }
     var numbers by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
+    var brandId by remember { mutableStateOf(prefs.getString("brand", "samsung") ?: "samsung") }
+    var finding by remember { mutableStateOf(false) }
+    var tryIdx by remember { mutableStateOf(0) }
+    val brand = Brands.all.firstOrNull { it.id == brandId } ?: Brands.all[0]
     var typed by remember { mutableStateOf("") }
     val state by tv.state.collectAsState()
 
@@ -101,7 +105,7 @@ fun RemoteApp() {
 
     fun press(k: Key) {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (irMode) ir.send(k.ir) else tv.sendKey(k.wifi)
+        if (irMode) brand.codes[k.wifi]?.let { ir.send(it) } else tv.sendKey(k.wifi)
     }
 
     Box(
@@ -138,9 +142,39 @@ fun RemoteApp() {
             if (irMode) {
                 val ok = ir.available
                 StatusPill(
-                    if (ok) "IR blaster ready. Point at the TV." else "This phone has no IR blaster. Use Wi-Fi mode.",
+                    if (ok) "IR ready. TV brand: ${brand.name}" else "This phone has no IR blaster. Use Wi-Fi mode.",
                     if (ok) Green else Red,
                 )
+                if (ok) {
+                    Spacer(Modifier.height(8.dp))
+                    PillButton(if (finding) "Close finder" else "Find my TV") { finding = !finding }
+                    if (finding) {
+                        val n = Brands.all.size
+                        val cand = Brands.all[tryIdx % n]
+                        Spacer(Modifier.height(10.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Panel)
+                                .padding(14.dp),
+                        ) {
+                            Text("Point the phone at the TV, tap Test power and watch the TV.", color = Muted, fontSize = 12.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text("Trying: ${cand.name}  (${tryIdx % n + 1}/$n)", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PillButton("Test power") { cand.codes["KEY_POWER"]?.let { ir.send(it) } }
+                                PillButton("It worked", filled = true) {
+                                    brandId = cand.id
+                                    prefs.edit().putString("brand", cand.id).apply()
+                                    finding = false
+                                }
+                                PillButton("Next") { tryIdx = (tryIdx + 1) % n }
+                            }
+                        }
+                    }
+                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(

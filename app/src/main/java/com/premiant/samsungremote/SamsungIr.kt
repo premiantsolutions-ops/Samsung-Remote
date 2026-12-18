@@ -9,6 +9,19 @@ class SamsungIr(ctx: Context) {
 
     val available: Boolean get() = mgr?.hasIrEmitter() == true
 
+    private var toggle = 0
+
+    fun send(code: IrCode) {
+        val m = mgr ?: return
+        if (!m.hasIrEmitter()) return
+        toggle = toggle xor 1
+        val (freq, pattern) = IrEncoder.encode(code, toggle)
+        try {
+            m.transmit(freq, pattern)
+        } catch (_: Exception) {
+        }
+    }
+
     fun send(cmd: Int, addr: Int = 0x07) {
         val m = mgr ?: return
         if (!m.hasIrEmitter()) return

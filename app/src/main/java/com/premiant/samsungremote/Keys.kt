@@ -23,6 +23,11 @@ object Keys {
     val Exit = Key("KEY_EXIT", 0x2D)
     val Guide = Key("KEY_GUIDE", 0x4F)
 
+    val all: List<Key> get() = listOf(
+        Power, Source, Mute, VolUp, VolDown, ChUp, ChDown, Up, Down, Left, Right, Ok,
+        Back, Home, Menu, Info, Exit, Guide,
+    ) + Digits
+
     val Digits = listOf(
         Key("KEY_0", 0x11), Key("KEY_1", 0x04), Key("KEY_2", 0x05), Key("KEY_3", 0x06),
         Key("KEY_4", 0x08), Key("KEY_5", 0x09), Key("KEY_6", 0x0A), Key("KEY_7", 0x0C),
