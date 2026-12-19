@@ -5,6 +5,7 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -46,6 +47,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -57,13 +63,24 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val Bg1 = Color(0xFF0B0E14)
-private val Bg2 = Color(0xFF151C2B)
-private val Panel = Color(0xFF1B2333)
-private val Accent = Color(0xFF4F8CFF)
-private val Red = Color(0xFFFF4D5E)
-private val Green = Color(0xFF3DDC97)
-private val Muted = Color(0xFF8A94A8)
+private val Bg1 = Color(0xFF0A0B1E)
+private val Bg2 = Color(0xFF1A1040)
+private val Panel = Color(0xFF1E2140)
+private val Edge = Color(0xFF30346A)
+private val Accent = Color(0xFF7C5CFF)
+private val Red = Color(0xFFFF4D6D)
+private val Green = Color(0xFF2FE0A0)
+private val Muted = Color(0xFF9AA0C8)
+
+private val gPower = Brush.linearGradient(listOf(Color(0xFFFF4D6D), Color(0xFFFF8A4C)))
+private val gOk = Brush.linearGradient(listOf(Color(0xFF7C5CFF), Color(0xFF2FA4FF)))
+private val gVol = Brush.verticalGradient(listOf(Color(0xFF14B88A), Color(0xFF2FE0A0)))
+private val gCh = Brush.verticalGradient(listOf(Color(0xFF3F7BFF), Color(0xFF7C5CFF)))
+private val gMute = Brush.linearGradient(listOf(Color(0xFFFFB02E), Color(0xFFFF7A3C)))
+private val gSource = Brush.linearGradient(listOf(Color(0xFF16C6E0), Color(0xFF3F7BFF)))
+private val gNav = Brush.linearGradient(listOf(Color(0xFF2A2E5C), Color(0xFF353A78)))
+private val gPlain = Brush.linearGradient(listOf(Panel, Panel))
+private val gClear = Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,24 +105,28 @@ fun RemoteApp() {
 
     var irMode by remember { mutableStateOf(prefs.getBoolean("ir", false)) }
     var ip by remember { mutableStateOf(tv.lastIp()) }
-    var found by remember { mutableStateOf(listOf<String>()) }
     var scanning by remember { mutableStateOf(false) }
-    var numbers by remember { mutableStateOf(false) }
-    var typing by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(0) } // 0 none, 1 numbers, 2 keyboard, 3 more
     var brandId by remember { mutableStateOf(prefs.getString("brand", "samsung") ?: "samsung") }
     var finding by remember { mutableStateOf(false) }
     var tryIdx by remember { mutableStateOf(0) }
-    val brand = Brands.all.firstOrNull { it.id == brandId } ?: Brands.all[0]
     var typed by remember { mutableStateOf("") }
+    val brand = Brands.all.firstOrNull { it.id == brandId } ?: Brands.all[0]
     val state by tv.state.collectAsState()
 
     LaunchedEffect(Unit) {
         if (!irMode && ip.isNotBlank()) tv.connect(ip)
     }
 
+    fun tap() = view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     fun press(k: Key) {
-        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        tap()
         if (irMode) brand.codes[k.wifi]?.let { ir.send(it) } else tv.sendKey(k.wifi)
+    }
+    fun setMode(ir: Boolean) {
+        irMode = ir
+        prefs.edit().putBoolean("ir", ir).apply()
+        if (!ir && ip.isNotBlank() && state !is TvState.Connected) tv.connect(ip)
     }
 
     Box(
@@ -121,107 +142,97 @@ fun RemoteApp() {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // ---- Mode switch ----
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Panel)
-                    .padding(4.dp),
-            ) {
-                ModeTab("Wi-Fi", !irMode, Modifier.weight(1f)) {
-                    irMode = false; prefs.edit().putBoolean("ir", false).apply()
-                }
-                ModeTab("IR", irMode, Modifier.weight(1f)) {
-                    irMode = true; prefs.edit().putBoolean("ir", true).apply()
+            // ---- Header ----
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("TV Remote", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Panel)
+                        .padding(3.dp),
+                ) {
+                    ModeTab("Wi-Fi", !irMode) { setMode(false) }
+                    ModeTab("IR", irMode) { setMode(true) }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // ---- Connection / status ----
+            // ---- Status ----
             if (irMode) {
-                val ok = ir.available
-                StatusPill(
-                    if (ok) "IR ready. TV brand: ${brand.name}" else "This phone has no IR blaster. Use Wi-Fi mode.",
-                    if (ok) Green else Red,
-                )
-                if (ok) {
-                    Spacer(Modifier.height(8.dp))
-                    PillButton(if (finding) "Close finder" else "Find my TV") { finding = !finding }
-                    if (finding) {
-                        val n = Brands.all.size
-                        val cand = Brands.all[tryIdx % n]
-                        Spacer(Modifier.height(10.dp))
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Panel)
-                                .padding(14.dp),
-                        ) {
-                            Text("Point the phone at the TV, tap Test power and watch the TV.", color = Muted, fontSize = 12.sp)
-                            Spacer(Modifier.height(8.dp))
-                            Text("Trying: ${cand.name}  (${tryIdx % n + 1}/$n)", color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PillButton("Test power") { cand.codes["KEY_POWER"]?.let { ir.send(it) } }
-                                PillButton("It worked", filled = true) {
-                                    brandId = cand.id
-                                    prefs.edit().putString("brand", cand.id).apply()
-                                    finding = false
-                                }
-                                PillButton("Next") { tryIdx = (tryIdx + 1) % n }
-                            }
-                        }
+                if (ir.available) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Green.copy(alpha = 0.12f))
+                            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Green))
+                        Spacer(Modifier.width(10.dp))
+                        Text("TV: ${brand.name}", color = Green, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        PillButton("Find my TV", filled = true) { finding = true }
                     }
+                } else {
+                    StatusPill("This phone has no IR blaster. Use Wi-Fi mode.", Red)
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = ip,
-                        onValueChange = { ip = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("TV IP address") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Accent,
-                            unfocusedBorderColor = Color(0xFF2B3548),
-                        ),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    PillButton(if (scanning) "…" else "Scan") {
-                        if (!scanning) {
-                            scanning = true
-                            scope.launch {
-                                found = tv.scan(ctx)
-                                if (found.isNotEmpty()) ip = found.first()
-                                scanning = false
+                when (val s = state) {
+                    is TvState.Connected -> Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Green.copy(alpha = 0.12f))
+                            .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Green))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Connected  ${s.ip}", color = Green, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        PillButton("Disconnect") { tv.disconnect() }
+                    }
+                    else -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = ip,
+                                onValueChange = { ip = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                label = { Text("TV IP address") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Edge),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            PillButton(if (scanning) "…" else "Scan") {
+                                if (!scanning) {
+                                    scanning = true
+                                    scope.launch {
+                                        val f = tv.scan(ctx)
+                                        if (f.isNotEmpty()) ip = f.first()
+                                        scanning = false
+                                    }
+                                }
                             }
+                            Spacer(Modifier.width(8.dp))
+                            PillButton("Connect", filled = true) { if (ip.isNotBlank()) tv.connect(ip) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        when (s) {
+                            TvState.Connecting -> StatusPill("Connecting… accept the popup on your TV", Accent)
+                            is TvState.Failed -> StatusPill(s.msg, Red)
+                            else -> StatusPill(if (scanning) "Scanning…" else "Not connected", Muted)
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    PillButton("Connect", filled = true) { if (ip.isNotBlank()) tv.connect(ip) }
-                }
-                Spacer(Modifier.height(10.dp))
-                when (val s = state) {
-                    is TvState.Connected -> StatusPill("Connected to ${s.ip}", Green)
-                    TvState.Connecting -> StatusPill("Connecting… accept the popup on your TV", Accent)
-                    is TvState.Failed -> StatusPill(s.msg, Red)
-                    TvState.Idle -> StatusPill(
-                        if (scanning) "Scanning…" else if (found.isEmpty()) "Not connected" else "Found: ${found.joinToString()}",
-                        Muted,
-                    )
                 }
             }
             Spacer(Modifier.height(20.dp))
 
-            // ---- Power / Source / Mute ----
+            // ---- Source / Power / Mute ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                KeyButton("Source", Modifier.size(width = 76.dp, height = 44.dp), RoundedCornerShape(22.dp), fontSize = 13) { press(Keys.Source) }
-                KeyButton("PWR", Modifier.size(64.dp), CircleShape, color = Red, fontSize = 15) { press(Keys.Power) }
-                KeyButton("Mute", Modifier.size(width = 76.dp, height = 44.dp), RoundedCornerShape(22.dp), fontSize = 13) { press(Keys.Mute) }
+                KeyButton("Source", Modifier.size(width = 80.dp, height = 46.dp), RoundedCornerShape(23.dp), gSource, fontSize = 13) { press(Keys.Source) }
+                KeyButton("", Modifier.size(68.dp), CircleShape, gPower, content = { PowerIcon() }) { press(Keys.Power) }
+                KeyButton("Mute", Modifier.size(width = 80.dp, height = 46.dp), RoundedCornerShape(23.dp), gMute, fontSize = 13) { press(Keys.Mute) }
             }
             Spacer(Modifier.height(22.dp))
 
@@ -230,44 +241,43 @@ fun RemoteApp() {
                 Modifier
                     .size(250.dp)
                     .clip(CircleShape)
-                    .background(Panel)
-                    .border(1.dp, Color(0xFF2B3548), CircleShape),
+                    .background(Brush.radialGradient(listOf(Color(0xFF2B2F63), Panel)))
+                    .border(1.dp, Edge, CircleShape),
             ) {
-                KeyButton("▲", Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(70.dp), CircleShape, color = Color.Transparent, repeat = true, fontSize = 22) { press(Keys.Up) }
-                KeyButton("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(70.dp), CircleShape, color = Color.Transparent, repeat = true, fontSize = 22) { press(Keys.Down) }
-                KeyButton("◀", Modifier.align(Alignment.CenterStart).padding(start = 6.dp).size(70.dp), CircleShape, color = Color.Transparent, repeat = true, fontSize = 22) { press(Keys.Left) }
-                KeyButton("▶", Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(70.dp), CircleShape, color = Color.Transparent, repeat = true, fontSize = 22) { press(Keys.Right) }
-                KeyButton("OK", Modifier.align(Alignment.Center).size(86.dp), CircleShape, color = Accent, fontSize = 20) { press(Keys.Ok) }
+                KeyButton("▲", Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(70.dp), CircleShape, gClear, repeat = true, fontSize = 22) { press(Keys.Up) }
+                KeyButton("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).size(70.dp), CircleShape, gClear, repeat = true, fontSize = 22) { press(Keys.Down) }
+                KeyButton("◀", Modifier.align(Alignment.CenterStart).padding(start = 6.dp).size(70.dp), CircleShape, gClear, repeat = true, fontSize = 22) { press(Keys.Left) }
+                KeyButton("▶", Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(70.dp), CircleShape, gClear, repeat = true, fontSize = 22) { press(Keys.Right) }
+                KeyButton("OK", Modifier.align(Alignment.Center).size(88.dp), CircleShape, gOk, fontSize = 20, glow = Accent) { press(Keys.Ok) }
             }
             Spacer(Modifier.height(20.dp))
 
             // ---- Back / Home / Menu ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KeyButton("Back", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Back) }
-                KeyButton("Home", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Home) }
-                KeyButton("Menu", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Menu) }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KeyButton("Info", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Info) }
-                KeyButton("Guide", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Guide) }
-                KeyButton("Exit", Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) { press(Keys.Exit) }
+                KeyButton("Back", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Back) }
+                KeyButton("Home", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Home) }
+                KeyButton("Menu", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Menu) }
             }
             Spacer(Modifier.height(20.dp))
 
-            // ---- Volume / Channel rockers ----
+            // ---- Volume / Channel ----
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Rocker("VOL", "+", "−", { press(Keys.VolUp) }, { press(Keys.VolDown) })
-                Rocker("CH", "▲", "▼", { press(Keys.ChUp) }, { press(Keys.ChDown) })
+                Rocker("VOL", "+", "−", gVol, { press(Keys.VolUp) }, { press(Keys.VolDown) })
+                Rocker("CH", "▲", "▼", gCh, { press(Keys.ChUp) }, { press(Keys.ChDown) })
             }
             Spacer(Modifier.height(20.dp))
 
             // ---- Apps (Wi-Fi only) ----
             if (!irMode) {
+                val appColors = listOf(
+                    Brush.linearGradient(listOf(Color(0xFFE62117), Color(0xFFFF5A4D))),
+                    Brush.linearGradient(listOf(Color(0xFFB20710), Color(0xFFE50914))),
+                    Brush.linearGradient(listOf(Color(0xFF0A8FD9), Color(0xFF2FC4F2))),
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Keys.Apps.forEach { (name, id) ->
-                        KeyButton(name, Modifier.weight(1f).height(48.dp), RoundedCornerShape(16.dp), fontSize = 14) {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    Keys.Apps.forEachIndexed { i, (name, id) ->
+                        KeyButton(name, Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), appColors[i % appColors.size], fontSize = 14) {
+                            tap()
                             tv.launchApp(id)
                         }
                     }
@@ -275,22 +285,34 @@ fun RemoteApp() {
                 Spacer(Modifier.height(20.dp))
             }
 
-            // ---- Keyboard ----
-            PillButton(if (typing) "Hide keyboard" else "Keyboard") { typing = !typing }
-            if (typing) {
-                Spacer(Modifier.height(10.dp))
-                if (irMode) {
-                    StatusPill("Typing works over Wi-Fi only. Switch to Wi-Fi mode and connect.", Muted)
-                    Spacer(Modifier.height(8.dp))
-                    PillButton("Switch to Wi-Fi", filled = true) {
-                        irMode = false
-                        prefs.edit().putBoolean("ir", false).apply()
-                        if (ip.isNotBlank()) tv.connect(ip)
+            // ---- Bottom tabs ----
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TabChip("123", panel == 1, Modifier.weight(1f)) { panel = if (panel == 1) 0 else 1 }
+                TabChip("Type", panel == 2, Modifier.weight(1f)) { panel = if (panel == 2) 0 else 2 }
+                TabChip("More", panel == 3, Modifier.weight(1f)) { panel = if (panel == 3) 0 else 3 }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            when (panel) {
+                1 -> {
+                    listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9)).forEach { r ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            r.forEach { n ->
+                                KeyButton("$n", Modifier.weight(1f).height(54.dp), RoundedCornerShape(18.dp), gNav, fontSize = 20) { press(Keys.Digits[n]) }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
+                    KeyButton("0", Modifier.fillMaxWidth(0.34f).height(54.dp), RoundedCornerShape(18.dp), gNav, fontSize = 20) { press(Keys.Digits[0]) }
+                }
+                2 -> if (irMode) {
+                    StatusPill("Typing works over Wi-Fi only.", Muted)
+                    Spacer(Modifier.height(8.dp))
+                    PillButton("Switch to Wi-Fi", filled = true) { setMode(false) }
                 } else {
                     fun sendTyped() {
                         if (typed.isNotEmpty()) {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            tap()
                             tv.sendText(typed)
                             typed = ""
                         }
@@ -301,59 +323,107 @@ fun RemoteApp() {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Type for the TV") },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { sendTyped() }),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Accent,
-                            unfocusedBorderColor = Color(0xFF2B3548),
-                        ),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Edge),
                     )
                     Spacer(Modifier.height(8.dp))
                     PillButton("Send to TV", filled = true) { sendTyped() }
                     Spacer(Modifier.height(6.dp))
-                    if (state is TvState.Connected) {
-                        Text("Open the search box on the TV and press OK so its keyboard shows. Then type here and tap Send.", color = Muted, fontSize = 12.sp)
-                    } else {
-                        Text("Not connected to the TV. Scroll up and tap Connect first.", color = Red, fontSize = 12.sp)
-                    }
+                    Text(
+                        if (state is TvState.Connected) "Open the TV's search box first, then type here and tap Send." else "Connect to the TV first.",
+                        color = if (state is TvState.Connected) Muted else Red,
+                        fontSize = 12.sp,
+                    )
                 }
-            }
-            Spacer(Modifier.height(14.dp))
-
-            // ---- Number pad ----
-            PillButton(if (numbers) "Hide numbers" else "Numbers") { numbers = !numbers }
-            if (numbers) {
-                Spacer(Modifier.height(12.dp))
-                val rows = listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9))
-                rows.forEach { r ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        r.forEach { n ->
-                            KeyButton("$n", Modifier.weight(1f).height(52.dp), RoundedCornerShape(16.dp), fontSize = 20) { press(Keys.Digits[n]) }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
-                Row(Modifier.fillMaxWidth(0.66f), horizontalArrangement = Arrangement.Center) {
-                    KeyButton("0", Modifier.fillMaxWidth().height(52.dp), RoundedCornerShape(16.dp), fontSize = 20) { press(Keys.Digits[0]) }
+                3 -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KeyButton("Info", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Info) }
+                    KeyButton("Guide", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Guide) }
+                    KeyButton("Exit", Modifier.weight(1f).height(50.dp), RoundedCornerShape(18.dp), gNav, fontSize = 14) { press(Keys.Exit) }
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+
+        // ---- Find my TV dialog ----
+        if (finding) {
+            val n = Brands.all.size
+            val cand = Brands.all[tryIdx % n]
+            Dialog(onDismissRequest = { finding = false }) {
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFF2A2060), Panel)))
+                        .border(1.dp, Edge, RoundedCornerShape(26.dp))
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Find my TV", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Point the phone at the TV and tap Test.", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(18.dp))
+                    Text(cand.name, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                    Text("${tryIdx % n + 1} of $n", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(18.dp))
+                    KeyButton("Test power", Modifier.fillMaxWidth().height(54.dp), RoundedCornerShape(27.dp), gPower, fontSize = 16) {
+                        tap(); cand.codes["KEY_POWER"]?.let { ir.send(it) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KeyButton("Next", Modifier.weight(1f).height(50.dp), RoundedCornerShape(25.dp), gNav, fontSize = 15) { tryIdx = (tryIdx + 1) % n }
+                        KeyButton("It worked", Modifier.weight(1f).height(50.dp), RoundedCornerShape(25.dp), gVol, fontSize = 15) {
+                            brandId = cand.id
+                            prefs.edit().putString("brand", cand.id).apply()
+                            finding = false
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ModeTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PowerIcon() {
+    Canvas(Modifier.size(28.dp)) {
+        val w = size.width
+        val sw = w * 0.11f
+        drawArc(
+            color = Color.White, startAngle = -60f, sweepAngle = 300f, useCenter = false,
+            topLeft = Offset(sw, sw * 1.6f), size = Size(w - sw * 2, w - sw * 2),
+            style = Stroke(width = sw, cap = StrokeCap.Round),
+        )
+        drawLine(Color.White, Offset(w / 2, 0f + sw), Offset(w / 2, w * 0.5f), strokeWidth = sw, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun ModeTab(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Accent else Color.Transparent)
+        Modifier
+            .clip(RoundedCornerShape(17.dp))
+            .background(if (selected) gOk else gClear)
             .pointerInput(Unit) { detectTapGestures { onClick() } }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) Color.White else Muted, fontWeight = FontWeight.SemiBold)
+        Text(label, color = if (selected) Color.White else Muted, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun TabChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) gOk else gPlain)
+            .border(1.dp, if (selected) Color.Transparent else Edge, RoundedCornerShape(18.dp))
+            .pointerInput(Unit) { detectTapGestures { onClick() } }
+            .padding(vertical = 13.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (selected) Color.White else Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
     }
 }
 
@@ -362,8 +432,8 @@ private fun StatusPill(text: String, color: Color) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(color.copy(alpha = 0.12f))
+            .clip(RoundedCornerShape(14.dp))
+            .background(color.copy(alpha = 0.14f))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -377,10 +447,10 @@ private fun StatusPill(text: String, color: Color) {
 private fun PillButton(label: String, filled: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (filled) Accent else Panel)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (filled) gOk else gNav)
             .pointerInput(Unit) { detectTapGestures { onClick() } }
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -388,30 +458,31 @@ private fun PillButton(label: String, filled: Boolean = false, onClick: () -> Un
 }
 
 @Composable
-private fun Rocker(title: String, up: String, down: String, onUp: () -> Unit, onDown: () -> Unit) {
+private fun Rocker(title: String, up: String, down: String, fill: Brush, onUp: () -> Unit, onDown: () -> Unit) {
     Column(
         Modifier
             .width(96.dp)
             .clip(RoundedCornerShape(48.dp))
-            .background(Panel)
-            .border(1.dp, Color(0xFF2B3548), RoundedCornerShape(48.dp)),
+            .background(fill),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        KeyButton(up, Modifier.fillMaxWidth().height(76.dp), RoundedCornerShape(48.dp), color = Color.Transparent, repeat = true, fontSize = 26, onClick = onUp)
-        Text(title, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        KeyButton(down, Modifier.fillMaxWidth().height(76.dp), RoundedCornerShape(48.dp), color = Color.Transparent, repeat = true, fontSize = 26, onClick = onDown)
+        KeyButton(up, Modifier.fillMaxWidth().height(76.dp), RoundedCornerShape(48.dp), gClear, repeat = true, fontSize = 28, onClick = onUp)
+        Text(title, color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        KeyButton(down, Modifier.fillMaxWidth().height(76.dp), RoundedCornerShape(48.dp), gClear, repeat = true, fontSize = 28, onClick = onDown)
     }
 }
 
-/** A remote button. Highlights while held; with [repeat] it keeps firing while you hold it. */
+/** A remote button. Lightens while held; with [repeat] it keeps firing while you hold it. */
 @Composable
 private fun KeyButton(
     label: String,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(16.dp),
-    color: Color = Panel,
+    fill: Brush = gPlain,
     repeat: Boolean = false,
     fontSize: Int = 16,
+    glow: Color? = null,
+    content: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -420,7 +491,8 @@ private fun KeyButton(
     Box(
         modifier
             .clip(shape)
-            .background(if (pressed) Accent.copy(alpha = 0.55f) else color)
+            .background(fill)
+            .background(if (pressed) Color.White.copy(alpha = 0.28f) else Color.Transparent)
             .pointerInput(repeat) {
                 detectTapGestures(onPress = {
                     pressed = true
@@ -442,6 +514,6 @@ private fun KeyButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold)
+        if (content != null) content() else Text(label, color = Color.White, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold)
     }
 }
